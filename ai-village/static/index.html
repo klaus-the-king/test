@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vila das Almas — AI Village</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0d0a04;
+  --panel:#150f05;
+  --border:#3a2a10;
+  --gold:#d4a017;
+  --parchment:#e8d5a3;
+  --dim:#9a8060;
+  --accent:#c87941;
+  --red:#c62828;
+  --green:#2e7d32;
+  --purple:#7b1fa2;
+  --blue:#1565c0;
+  --radius:8px;
+}
+body{background:var(--bg);color:var(--parchment);font-family:'Georgia',serif;height:100vh;overflow:hidden;display:flex;flex-direction:column}
+/* ── header ── */
+header{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:8px 16px;border-bottom:1px solid var(--border);
+  background:linear-gradient(90deg,#1a0e04,#0d0804);
+  min-height:44px;flex-shrink:0;
+}
+header h1{font-size:1rem;color:var(--gold);letter-spacing:2px;text-transform:uppercase}
+#hud{display:flex;gap:16px;font-size:0.75rem;color:var(--dim)}
+#hud span{color:var(--parchment)}
+#conn-dot{width:8px;height:8px;border-radius:50%;background:#555;display:inline-block;margin-right:4px;vertical-align:middle}
+#conn-dot.on{background:#4caf50;box-shadow:0 0 6px #4caf50}
+/* ── layout ── */
+main{display:flex;flex:1;overflow:hidden}
+/* ── canvas area ── */
+#map-wrap{flex:1;position:relative;overflow:hidden;background:#0a1508}
+#village-canvas{display:block;width:100%;height:100%}
+/* ── right panel ── */
+#panel{
+  width:360px;flex-shrink:0;
+  background:var(--panel);border-left:1px solid var(--border);
+  display:flex;flex-direction:column;overflow:hidden;
+}
+/* ── agents list ── */
+#agents-section{flex:0 0 auto;border-bottom:1px solid var(--border);max-height:42vh;overflow-y:auto}
+.section-title{
+  padding:8px 12px;font-size:0.7rem;letter-spacing:2px;
+  text-transform:uppercase;color:var(--gold);border-bottom:1px solid var(--border);
+  background:rgba(0,0,0,0.3);position:sticky;top:0;z-index:1;
+}
+.agent-card{
+  padding:8px 12px;border-bottom:1px solid rgba(58,42,16,0.5);
+  cursor:pointer;transition:background 0.15s;
+}
+.agent-card:hover,.agent-card.active{background:rgba(212,160,23,0.08)}
+.agent-card.thinking{background:rgba(212,160,23,0.04)}
+.agent-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.agent-emoji{font-size:1.2rem;min-width:24px;text-align:center}
+.agent-name{font-size:0.85rem;font-weight:bold;flex:1}
+.agent-status{font-size:0.65rem;color:var(--dim);font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}
+.thinking-dot{animation:pulse 1s infinite;color:var(--gold);margin-left:4px}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.3}}
+.emotion-row{display:flex;gap:3px;flex-wrap:wrap}
+.emotion-bar-wrap{flex:1;min-width:40px}
+.emotion-label{font-size:0.55rem;color:var(--dim);text-transform:uppercase;margin-bottom:1px}
+.emotion-bar{height:3px;border-radius:2px;background:rgba(255,255,255,0.1);overflow:hidden}
+.emotion-fill{height:100%;border-radius:2px;transition:width 0.5s}
+/* ── chat / event injection ── */
+#chat-section{flex:0 0 auto;border-bottom:1px solid var(--border);padding:10px 12px}
+#chat-section .section-title{padding:0 0 6px;margin:0 0 8px;position:static;background:none;border-bottom:1px solid var(--border)}
+#event-input{
+  width:100%;background:#1a1005;border:1px solid var(--border);color:var(--parchment);
+  padding:7px 10px;border-radius:var(--radius);font-size:0.8rem;font-family:inherit;
+  resize:none;height:60px;outline:none;
+}
+#event-input:focus{border-color:var(--gold)}
+#event-input::placeholder{color:var(--dim)}
+#chat-controls{display:flex;gap:6px;margin-top:6px}
+.btn{
+  padding:6px 14px;border:1px solid var(--border);background:rgba(212,160,23,0.1);
+  color:var(--parchment);border-radius:var(--radius);cursor:pointer;font-size:0.75rem;
+  font-family:inherit;transition:all 0.15s;
+}
+.btn:hover{background:rgba(212,160,23,0.25);border-color:var(--gold);color:var(--gold)}
+.btn.primary{background:rgba(212,160,23,0.2);border-color:var(--gold);color:var(--gold)}
+.btn.primary:hover{background:rgba(212,160,23,0.35)}
+#quick-events{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.quick-btn{
+  padding:3px 8px;font-size:0.65rem;background:rgba(255,255,255,0.04);
+  border:1px solid var(--border);color:var(--dim);border-radius:4px;cursor:pointer;
+  transition:all 0.15s;
+}
+.quick-btn:hover{border-color:var(--accent);color:var(--accent)}
+#event-feedback{font-size:0.7rem;color:var(--green);margin-top:4px;min-height:14px}
+/* ── log ── */
+#log-section{flex:1;overflow-y:auto;padding:0}
+#log-section .section-title{position:sticky;top:0}
+#log-list{padding:4px 0}
+.log-entry{
+  padding:4px 12px;font-size:0.72rem;line-height:1.4;border-bottom:1px solid rgba(58,42,16,0.3);
+}
+.log-entry .log-time{color:var(--dim);margin-right:6px;font-size:0.65rem}
+.log-entry.speech{color:#c8e6c9}
+.log-entry.action{color:var(--parchment)}
+.log-entry.belief{color:#ce93d8}
+.log-entry.event{color:#ffcc02;font-weight:bold}
+.log-entry.system{color:var(--gold);font-style:italic}
+/* ── modal ── */
+#modal-overlay{
+  position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:100;
+  display:none;align-items:center;justify-content:center;
+}
+#modal-overlay.open{display:flex}
+#modal{
+  background:#1a1005;border:1px solid var(--gold);border-radius:12px;
+  max-width:520px;width:90%;max-height:85vh;overflow-y:auto;padding:20px;
+}
+#modal-close{float:right;cursor:pointer;color:var(--dim);font-size:1.2rem;line-height:1}
+#modal-close:hover{color:var(--gold)}
+#modal h2{font-size:1.1rem;color:var(--gold);margin-bottom:12px}
+.modal-section{margin-bottom:14px}
+.modal-section h3{font-size:0.75rem;text-transform:uppercase;letter-spacing:1px;color:var(--gold);margin-bottom:6px;border-bottom:1px solid var(--border);padding-bottom:4px}
+.modal-em-row{display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:0.8rem}
+.modal-em-bar{flex:1;height:6px;background:rgba(255,255,255,0.1);border-radius:3px;overflow:hidden}
+.modal-em-fill{height:100%;border-radius:3px}
+.memory-item{font-size:0.75rem;padding:3px 0;border-bottom:1px solid rgba(58,42,16,0.3);color:var(--dim)}
+.memory-item .mem-time{color:var(--accent);margin-right:6px}
+.thought-bubble{
+  background:rgba(212,160,23,0.08);border:1px solid var(--border);
+  border-radius:8px;padding:8px;font-size:0.8rem;font-style:italic;color:var(--dim);
+  margin-bottom:6px;
+}
+/* ── scrollbars ── */
+::-webkit-scrollbar{width:4px}
+::-webkit-scrollbar-track{background:var(--panel)}
+::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px}
+/* ── toast ── */
+#toast{
+  position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(40px);
+  background:#1a1005;border:1px solid var(--gold);color:var(--gold);
+  padding:8px 20px;border-radius:20px;font-size:0.8rem;opacity:0;
+  transition:all 0.3s;pointer-events:none;z-index:200;
+}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>⚔️ Vila das Almas — Simulação de Consciências</h1>
+  <div id="hud">
+    <div><span id="conn-dot"></span><span id="conn-status">Conectando…</span></div>
+    <div>Dia <span id="hud-day">1</span></div>
+    <div><span id="hud-time">manhã</span></div>
+    <div>Tick <span id="hud-tick">0</span></div>
+  </div>
+</header>
+
+<main>
+  <div id="map-wrap">
+    <canvas id="village-canvas"></canvas>
+  </div>
+
+  <div id="panel">
+    <!-- Agents -->
+    <div id="agents-section">
+      <div class="section-title">Aldeões</div>
+      <div id="agents-list"></div>
+    </div>
+
+    <!-- Event injection -->
+    <div id="chat-section">
+      <div class="section-title">💡 Injetar Evento no Mundo</div>
+      <textarea id="event-input" placeholder="Ex: Um profeta chegou anunciando que existe apenas um deus verdadeiro…&#10;Ex: Uma praga misteriosa está matando as colheitas…&#10;Ex: Um viajante chegou com notícias de uma guerra distante…"></textarea>
+      <div id="chat-controls">
+        <button class="btn primary" id="send-btn">Enviar Evento</button>
+        <button class="btn" id="clear-btn">Limpar</button>
+      </div>
+      <div id="quick-events">
+        <button class="quick-btn" data-event="Um profeta chegou à vila pregando que os espíritos dos ancestrais são falsos e que existe apenas um deus verdadeiro e onipotente.">☩ Novo deus</button>
+        <button class="quick-btn" data-event="Uma praga desconhecida começou a matar os animais e as colheitas da vila. A fome se aproxima.">🌾 Praga</button>
+        <button class="quick-btn" data-event="Um exército inimigo foi visto nas proximidades da floresta. A vila pode ser atacada.">⚔️ Invasão</button>
+        <button class="quick-btn" data-event="Uma criança desapareceu na floresta durante a noite. Todos estão preocupados.">👶 Desaparecimento</button>
+        <button class="quick-btn" data-event="Uma estrela cadente enorme cruzou o céu com um estrondo. Diz-se que é um presságio.">⭐ Presságio</button>
+        <button class="quick-btn" data-event="Um viajante misterioso chegou com ouro e histórias de terras distantes e maravilhosas.">🪙 Viajante</button>
+        <button class="quick-btn" data-event="As fontes de água secaram misteriosamente. A vila precisa encontrar uma solução urgente.">💧 Seca</button>
+        <button class="quick-btn" data-event="Uma morte suspeita aconteceu na vila durante a noite. Há quem diga que foi assassinato.">💀 Morte</button>
+      </div>
+      <div id="event-feedback"></div>
+    </div>
+
+    <!-- Log -->
+    <div id="log-section">
+      <div class="section-title">📜 Registro da Vila</div>
+      <div id="log-list"></div>
+    </div>
+  </div>
+</main>
+
+<!-- Agent detail modal -->
+<div id="modal-overlay">
+  <div id="modal">
+    <span id="modal-close">✕</span>
+    <div id="modal-content"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+// ─────────────────────────────────────────────────────────────────────────────
+//  CONSTANTS & STATE
+// ─────────────────────────────────────────────────────────────────────────────
+
+const CANVAS_W = 1000, CANVAS_H = 620;
+
+const LOC_CFG = {
+  centro:   { icon:'🏛️', bg:'rgba(80,60,30,0.75)',   glow:'#8B7355', sz:[110,65] },
+  templo:   { icon:'⛩️', bg:'rgba(60,30,100,0.75)',  glow:'#7B1FA2', sz:[110,65] },
+  mercado:  { icon:'🏪', bg:'rgba(120,70,20,0.75)',  glow:'#C68642', sz:[110,65] },
+  campos:   { icon:'🌾', bg:'rgba(20,80,20,0.75)',   glow:'#4CAF50', sz:[110,65] },
+  floresta: { icon:'🌲', bg:'rgba(10,50,10,0.75)',   glow:'#1B5E20', sz:[110,65] },
+  rio:      { icon:'💧', bg:'rgba(10,40,100,0.75)',  glow:'#1565C0', sz:[110,65] },
+  casas:    { icon:'🏘️', bg:'rgba(70,40,15,0.75)',   glow:'#795548', sz:[110,65] },
+};
+
+const EM_COLOR = {
+  felicidade:'#81c784', medo:'#ff8f00', raiva:'#e57373',
+  confiança:'#4fc3f7',  curiosidade:'#ce93d8', tristeza:'#90a4ae',
+};
+
+const PATHS = [
+  ['centro','templo'],['centro','mercado'],['centro','rio'],
+  ['centro','floresta'],['centro','casas'],['centro','campos'],
+  ['casas','campos'],['templo','mercado'],['floresta','rio'],
+];
+
+let state = null;
+let ws = null;
+let canvas, ctx;
+let rendered = {};           // agent_id -> {x,y}  (smooth positions)
+let speechBubbles = {};      // agent_id -> {text, ts, to}
+let thoughtVisible = {};     // agent_id -> boolean (hover)
+let selectedAgent = null;
+let hoveredAgent = null;
+let animId = null;
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  CANVAS SETUP
+// ─────────────────────────────────────────────────────────────────────────────
+
+function initCanvas() {
+  canvas = document.getElementById('village-canvas');
+  ctx = canvas.getContext('2d');
+
+  function resize() {
+    const wrap = document.getElementById('map-wrap');
+    const W = wrap.clientWidth, H = wrap.clientHeight;
+    const scaleX = W / CANVAS_W, scaleY = H / CANVAS_H;
+    const scale = Math.min(scaleX, scaleY);
+    canvas.width  = CANVAS_W;
+    canvas.height = CANVAS_H;
+    canvas.style.width  = Math.round(CANVAS_W  * scale) + 'px';
+    canvas.style.height = Math.round(CANVAS_H * scale) + 'px';
+  }
+
+  resize();
+  window.addEventListener('resize', resize);
+
+  canvas.addEventListener('mousemove', onCanvasHover);
+  canvas.addEventListener('click', onCanvasClick);
+  canvas.addEventListener('mouseleave', () => { hoveredAgent = null; });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  RENDERING
+// ─────────────────────────────────────────────────────────────────────────────
+
+function render() {
+  animId = requestAnimationFrame(render);
+  if (!ctx || !state) return;
+
+  const W = CANVAS_W, H = CANVAS_H;
+  const now = Date.now();
+
+  // Interpolate agent positions
+  if (state.agents) {
+    for (const ag of state.agents) {
+      if (!rendered[ag.id]) rendered[ag.id] = { x: ag.x, y: ag.y };
+      const r = rendered[ag.id];
+      r.x += (ag.target_x - r.x) * 0.04;
+      r.y += (ag.target_y - r.y) * 0.04;
+    }
+  }
+
+  ctx.clearRect(0, 0, W, H);
+  drawBackground(W, H);
+  drawPaths(W, H);
+  drawLocations(W, H);
+  drawAgents(W, H, now);
+}
+
+function drawBackground(W, H) {
+  const g = ctx.createRadialGradient(W/2, H/2, 80, W/2, H/2, Math.max(W,H)*0.7);
+  g.addColorStop(0, '#1e3614');
+  g.addColorStop(1, '#0a1a08');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  // subtle grid/noise texture lines
+  ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+  ctx.lineWidth = 1;
+  for (let y = 0; y < H; y += 40) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  for (let x = 0; x < W; x += 40) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+}
+
+function drawPaths(W, H) {
+  if (!state || !state.locations) return;
+  const locs = state.locations;
+  ctx.strokeStyle = 'rgba(100,75,40,0.45)';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.setLineDash([]);
+
+  for (const [a, b] of PATHS) {
+    const la = locs[a], lb = locs[b];
+    if (!la || !lb) continue;
+    ctx.beginPath();
+    ctx.moveTo(la.x * W, la.y * H);
+    ctx.lineTo(lb.x * W, lb.y * H);
+    ctx.stroke();
+  }
+
+  // inner path highlight
+  ctx.strokeStyle = 'rgba(140,110,60,0.25)';
+  ctx.lineWidth = 4;
+  for (const [a, b] of PATHS) {
+    const la = locs[a], lb = locs[b];
+    if (!la || !lb) continue;
+    ctx.beginPath();
+    ctx.moveTo(la.x * W, la.y * H);
+    ctx.lineTo(lb.x * W, lb.y * H);
+    ctx.stroke();
+  }
+}
+
+function drawLocations(W, H) {
+  if (!state || !state.locations) return;
+  for (const [key, loc] of Object.entries(state.locations)) {
+    const cfg = LOC_CFG[key];
+    if (!cfg) continue;
+    const cx = loc.x * W, cy = loc.y * H;
+    const [sw, sh] = cfg.sz;
+
+    // glow
+    ctx.save();
+    ctx.shadowBlur = 30;
+    ctx.shadowColor = cfg.glow;
+    roundRect(cx - sw/2, cy - sh/2, sw, sh, 12);
+    ctx.fillStyle = cfg.bg;
+    ctx.fill();
+    ctx.restore();
+
+    // border
+    ctx.strokeStyle = cfg.glow + '88';
+    ctx.lineWidth = 1.5;
+    roundRect(cx - sw/2, cy - sh/2, sw, sh, 12);
+    ctx.stroke();
+
+    // icon
+    ctx.font = '22px serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(cfg.icon, cx, cy - 6);
+
+    // label
+    ctx.font = 'bold 11px Georgia';
+    ctx.fillStyle = '#e8d5a3';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(loc.name, cx, cy + 22);
+  }
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawAgents(W, H, now) {
+  if (!state || !state.agents) return;
+
+  for (const ag of state.agents) {
+    const r = rendered[ag.id] || { x: ag.x, y: ag.y };
+    const cx = r.x * W, cy = r.y * H;
+    const isSelected = selectedAgent === ag.id;
+    const isHovered  = hoveredAgent  === ag.id;
+    const RADIUS = 20;
+
+    // selection glow
+    if (isSelected || isHovered) {
+      ctx.save();
+      ctx.shadowBlur = 20;
+      ctx.shadowColor = ag.color;
+      ctx.beginPath();
+      ctx.arc(cx, cy, RADIUS + 4, 0, Math.PI * 2);
+      ctx.strokeStyle = ag.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // thinking pulse ring
+    if (ag.is_thinking) {
+      const pulse = (Math.sin(now / 300) + 1) / 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, RADIUS + 8 + pulse * 6, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(212,160,23,${0.3 + pulse * 0.4})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // outer circle
+    ctx.save();
+    ctx.shadowBlur = 12;
+    ctx.shadowColor = ag.color;
+    ctx.beginPath();
+    ctx.arc(cx, cy, RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = ag.color;
+    ctx.fill();
+    ctx.restore();
+
+    // inner lighter circle
+    ctx.beginPath();
+    ctx.arc(cx, cy, RADIUS - 4, 0, Math.PI * 2);
+    ctx.fillStyle = lighten(ag.color, 30);
+    ctx.fill();
+
+    // emoji
+    ctx.font = '14px serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(ag.emoji, cx, cy);
+
+    // name
+    ctx.font = 'bold 10px Georgia';
+    ctx.fillStyle = '#e8d5a3';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(ag.name, cx, cy + RADIUS + 13);
+
+    // speech bubble
+    const sb = speechBubbles[ag.id];
+    if (sb && (now - sb.ts) < 9000) {
+      const alpha = Math.max(0, 1 - (now - sb.ts - 6000) / 3000);
+      drawSpeechBubble(cx, cy - RADIUS - 10, sb.text, alpha, false);
+    }
+
+    // thought bubble (hover/selected)
+    if ((isHovered || isSelected) && ag.current_thought) {
+      drawSpeechBubble(cx, cy - RADIUS - 10, ag.current_thought, 0.85, true);
+    }
+
+    // emotion dot
+    const topEm = topEmotion(ag.emotions);
+    if (topEm) {
+      ctx.beginPath();
+      ctx.arc(cx + RADIUS - 4, cy - RADIUS + 4, 5, 0, Math.PI * 2);
+      ctx.fillStyle = EM_COLOR[topEm] || '#888';
+      ctx.fill();
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+}
+
+function drawSpeechBubble(cx, baseY, text, alpha, isThought) {
+  if (!text) return;
+  const maxW = 200;
+  const padX = 10, padY = 7;
+  ctx.font = isThought ? 'italic 10px Georgia' : '10px Georgia';
+
+  const lines = wrapText(text, maxW - padX * 2);
+  const lineH = 14;
+  const bh = lines.length * lineH + padY * 2;
+  const bw = Math.min(maxW, Math.max(...lines.map(l => ctx.measureText(l).width)) + padX * 2);
+  const bx = cx - bw / 2;
+  const by = baseY - bh - 8;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // bubble body
+  roundRect(bx, by, bw, bh, 6);
+  ctx.fillStyle = isThought ? 'rgba(30,20,10,0.88)' : 'rgba(240,230,200,0.95)';
+  ctx.fill();
+  ctx.strokeStyle = isThought ? 'rgba(212,160,23,0.5)' : 'rgba(100,80,40,0.8)';
+  ctx.lineWidth = isThought ? 1 : 1.5;
+  if (isThought) ctx.setLineDash([3, 3]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // tail
+  ctx.beginPath();
+  ctx.moveTo(cx - 5, by + bh);
+  ctx.lineTo(cx,     by + bh + 8);
+  ctx.lineTo(cx + 5, by + bh);
+  ctx.closePath();
+  ctx.fillStyle = isThought ? 'rgba(30,20,10,0.88)' : 'rgba(240,230,200,0.95)';
+  ctx.fill();
+
+  // text
+  ctx.fillStyle = isThought ? '#c8b88a' : '#2d1a04';
+  for (let i = 0; i < lines.length; i++) {
+    ctx.fillText(lines[i], bx + padX, by + padY + (i + 1) * lineH - 3);
+  }
+  ctx.restore();
+}
+
+function wrapText(text, maxW) {
+  const words = text.split(' ');
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (ctx.measureText(test).width > maxW && line) {
+      lines.push(line);
+      line = w;
+    } else {
+      line = test;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.slice(0, 4); // max 4 lines
+}
+
+function lighten(hex, amount) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = Math.min(255, (n >> 16) + amount);
+  const g = Math.min(255, ((n >> 8) & 0xff) + amount);
+  const b = Math.min(255, (n & 0xff) + amount);
+  return `rgb(${r},${g},${b})`;
+}
+
+function topEmotion(emotions) {
+  let best = null, bv = 0;
+  for (const [k, v] of Object.entries(emotions)) {
+    if (v > bv) { bv = v; best = k; }
+  }
+  return bv > 40 ? best : null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  CANVAS INTERACTION
+// ─────────────────────────────────────────────────────────────────────────────
+
+function getCanvasScale() {
+  const rect = canvas.getBoundingClientRect();
+  return { sx: CANVAS_W / rect.width, sy: CANVAS_H / rect.height };
+}
+
+function agentAtPoint(mx, my) {
+  if (!state || !state.agents) return null;
+  const { sx, sy } = getCanvasScale();
+  const cx = mx * sx, cy = my * sy;
+  for (const ag of state.agents) {
+    const r = rendered[ag.id] || { x: ag.x, y: ag.y };
+    const dx = r.x * CANVAS_W - cx, dy = r.y * CANVAS_H - cy;
+    if (Math.sqrt(dx*dx + dy*dy) < 24) return ag;
+  }
+  return null;
+}
+
+function onCanvasHover(e) {
+  const rect = canvas.getBoundingClientRect();
+  const ag = agentAtPoint(e.clientX - rect.left, e.clientY - rect.top);
+  hoveredAgent = ag ? ag.id : null;
+  canvas.style.cursor = ag ? 'pointer' : 'default';
+}
+
+function onCanvasClick(e) {
+  const rect = canvas.getBoundingClientRect();
+  const ag = agentAtPoint(e.clientX - rect.left, e.clientY - rect.top);
+  if (ag) {
+    selectedAgent = ag.id;
+    openModal(ag);
+  } else {
+    selectedAgent = null;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  UI UPDATES
+// ─────────────────────────────────────────────────────────────────────────────
+
+function updateUI(s) {
+  // HUD
+  document.getElementById('hud-day').textContent  = s.day;
+  document.getElementById('hud-time').textContent = s.time_of_day;
+  document.getElementById('hud-tick').textContent = s.tick;
+
+  // Agent cards
+  const list = document.getElementById('agents-list');
+  list.innerHTML = '';
+  for (const ag of s.agents) {
+    const div = document.createElement('div');
+    div.className = 'agent-card' + (ag.is_thinking ? ' thinking' : '') + (selectedAgent === ag.id ? ' active' : '');
+    div.innerHTML = `
+      <div class="agent-head">
+        <span class="agent-emoji">${ag.emoji}</span>
+        <span class="agent-name" style="color:${ag.color}">${ag.name}</span>
+        ${ag.is_thinking ? '<span class="thinking-dot">⏳</span>' : ''}
+        <span class="agent-status">${ag.current_activity || '…'}</span>
+      </div>
+      <div class="emotion-row">${buildEmotionBars(ag.emotions)}</div>
+    `;
+    div.addEventListener('click', () => {
+      selectedAgent = ag.id;
+      div.classList.add('active');
+      openModal(ag);
+    });
+    list.appendChild(div);
+  }
+
+  // Log
+  const logList = document.getElementById('log-list');
+  const wasAtBottom = logList.scrollHeight - logList.scrollTop - logList.clientHeight < 60;
+  logList.innerHTML = '';
+  for (const entry of s.world_log) {
+    const d = document.createElement('div');
+    const t = entry.text;
+    let cls = 'log-entry ';
+    if (t.startsWith('💬')) cls += 'speech';
+    else if (t.startsWith('⚡')) cls += 'action';
+    else if (t.startsWith('🧠')) cls += 'belief';
+    else if (t.startsWith('🌍')) cls += 'event';
+    else cls += 'system';
+    d.className = cls;
+    d.innerHTML = `<span class="log-time">${entry.time}</span>${escapeHtml(t)}`;
+    logList.appendChild(d);
+  }
+  if (wasAtBottom) logList.scrollTop = logList.scrollHeight;
+
+  // Speech bubbles — update from log
+  for (const ag of s.agents) {
+    if (ag.last_message) {
+      const existing = speechBubbles[ag.id];
+      if (!existing || existing.text !== ag.last_message) {
+        speechBubbles[ag.id] = { text: ag.last_message, ts: Date.now(), to: ag.speaking_to };
+      }
+    }
+  }
+
+  // Refresh modal if open
+  if (selectedAgent) {
+    const ag = s.agents.find(a => a.id === selectedAgent);
+    if (ag && document.getElementById('modal-overlay').classList.contains('open')) {
+      openModal(ag);
+    }
+  }
+}
+
+function buildEmotionBars(emotions) {
+  return Object.entries(emotions).map(([k, v]) => `
+    <div class="emotion-bar-wrap">
+      <div class="emotion-label">${k.slice(0,4)}</div>
+      <div class="emotion-bar">
+        <div class="emotion-fill" style="width:${v}%;background:${EM_COLOR[k]||'#888'}"></div>
+      </div>
+    </div>`).join('');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  MODAL
+// ─────────────────────────────────────────────────────────────────────────────
+
+function openModal(ag) {
+  const overlay = document.getElementById('modal-overlay');
+  const content = document.getElementById('modal-content');
+  overlay.classList.add('open');
+
+  const thoughts = ag.inner_thoughts.slice().reverse().map(t =>
+    `<div class="thought-bubble"><span style="color:var(--dim);font-size:0.7rem">${t.time}</span><br>${escapeHtml(t.thought)}</div>`
+  ).join('') || '<div class="thought-bubble" style="color:var(--dim)">Nenhum pensamento ainda…</div>';
+
+  const memories = ag.recent_memories.slice().reverse().map(m =>
+    `<div class="memory-item"><span class="mem-time">${m.time}</span>${escapeHtml(m.event)}</div>`
+  ).join('') || '<div class="memory-item" style="color:var(--dim)">Nenhuma memória…</div>';
+
+  const emBars = Object.entries(ag.emotions).map(([k, v]) => `
+    <div class="modal-em-row">
+      <span style="width:80px;font-size:0.75rem">${k}</span>
+      <div class="modal-em-bar">
+        <div class="modal-em-fill" style="width:${v}%;background:${EM_COLOR[k]||'#888'}"></div>
+      </div>
+      <span style="width:35px;text-align:right;font-size:0.75rem;color:${EM_COLOR[k]||'#888'}">${v}</span>
+    </div>`).join('');
+
+  const rels = Object.entries(ag.relationships).map(([name, r]) => {
+    const otherAg = state.agents.find(a => a.name === name);
+    const color   = otherAg ? otherAg.color : '#888';
+    return `<div style="display:flex;align-items:center;gap:6px;font-size:0.75rem;margin-bottom:3px">
+      <span style="color:${color}">${otherAg ? otherAg.emoji : ''} ${name}</span>
+      <span style="color:var(--dim)">confiança:</span>
+      <span style="color:#4fc3f7">${r.trust || 50}</span>
+      <span style="color:var(--dim)">  afeição:</span>
+      <span style="color:#f48fb1">${r.affection || 50}</span>
+    </div>`;
+  }).join('');
+
+  const beliefs = ag.beliefs;
+  const beliefsHtml = `
+    <div style="font-size:0.78rem;margin-bottom:6px">
+      <span style="color:var(--gold)">Religião/Espiritualidade:</span><br>
+      <span style="font-style:italic;color:var(--dim)">${escapeHtml(beliefs.religião || '—')}</span>
+    </div>
+    ${(beliefs.opiniões || []).slice(-4).map(op =>
+      `<div style="font-size:0.73rem;color:var(--dim);border-left:2px solid var(--border);padding-left:6px;margin-bottom:4px">${escapeHtml(op)}</div>`
+    ).join('')}
+  `;
+
+  const location = state.locations && state.locations[ag.location];
+  const locName  = location ? location.name : ag.location;
+
+  content.innerHTML = `
+    <h2 style="color:${ag.color}">${ag.emoji} ${ag.name} <small style="color:var(--dim);font-size:0.7rem;font-weight:normal">${ag.age} anos, ${ag.gender}</small></h2>
+    <div style="font-size:0.75rem;color:var(--dim);font-style:italic;margin-bottom:12px">${escapeHtml(ag.background)}</div>
+
+    <div class="modal-section">
+      <h3>📍 Localização atual</h3>
+      <div style="font-size:0.8rem">${locName} — ${ag.current_activity || '…'}</div>
+    </div>
+
+    <div class="modal-section">
+      <h3>💭 Pensamentos Internos</h3>
+      ${thoughts}
+    </div>
+
+    <div class="modal-section">
+      <h3>❤️ Emoções</h3>
+      ${emBars}
+    </div>
+
+    <div class="modal-section">
+      <h3>🙏 Crenças & Opiniões</h3>
+      ${beliefsHtml}
+    </div>
+
+    <div class="modal-section">
+      <h3>🤝 Relacionamentos</h3>
+      ${rels || '<div style="font-size:0.75rem;color:var(--dim)">Nenhum ainda.</div>'}
+    </div>
+
+    <div class="modal-section">
+      <h3>📖 Memórias Recentes</h3>
+      ${memories}
+    </div>
+  `;
+}
+
+document.getElementById('modal-close').addEventListener('click', () => {
+  document.getElementById('modal-overlay').classList.remove('open');
+  selectedAgent = null;
+});
+document.getElementById('modal-overlay').addEventListener('click', e => {
+  if (e.target === document.getElementById('modal-overlay')) {
+    document.getElementById('modal-overlay').classList.remove('open');
+    selectedAgent = null;
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  WEBSOCKET
+// ─────────────────────────────────────────────────────────────────────────────
+
+function connect() {
+  const dot    = document.getElementById('conn-dot');
+  const status = document.getElementById('conn-status');
+
+  ws = new WebSocket(`ws://${location.host}/ws`);
+
+  ws.onopen = () => {
+    dot.classList.add('on');
+    status.textContent = 'Conectado';
+  };
+
+  ws.onmessage = e => {
+    const data = JSON.parse(e.data);
+    if (data.type === 'state') {
+      state = data;
+      updateUI(state);
+    }
+  };
+
+  ws.onclose = () => {
+    dot.classList.remove('on');
+    status.textContent = 'Reconectando…';
+    setTimeout(connect, 3000);
+  };
+
+  ws.onerror = () => ws.close();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  EVENT INJECTION
+// ─────────────────────────────────────────────────────────────────────────────
+
+function sendEvent(msg) {
+  if (!msg.trim() || !ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({ type: 'world_event', message: msg.trim() }));
+  showFeedback('✅ Evento enviado! Os aldeões reagirão em breve…');
+  toast('🌍 Evento injetado no mundo!');
+}
+
+document.getElementById('send-btn').addEventListener('click', () => {
+  const v = document.getElementById('event-input').value;
+  sendEvent(v);
+  document.getElementById('event-input').value = '';
+});
+
+document.getElementById('event-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    const v = e.target.value;
+    sendEvent(v);
+    e.target.value = '';
+  }
+});
+
+document.getElementById('clear-btn').addEventListener('click', () => {
+  document.getElementById('event-input').value = '';
+});
+
+document.querySelectorAll('.quick-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    sendEvent(btn.dataset.event);
+  });
+});
+
+function showFeedback(msg) {
+  const fb = document.getElementById('event-feedback');
+  fb.textContent = msg;
+  setTimeout(() => { fb.textContent = ''; }, 4000);
+}
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2800);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  BOOT
+// ─────────────────────────────────────────────────────────────────────────────
+
+initCanvas();
+render();
+connect();
+</script>
+</body>
+</html>
