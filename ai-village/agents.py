@@ -151,26 +151,36 @@ class Agent:
 
     # ── thinking ──────────────────────────────────────────────────────────────
 
-    def _build_prompt(self, nearby_agents: list, world_context: str, world_events: str) -> str:
+    def _build_prompt(self, nearby_agents: list, world_context: str, world_events: str,
+                      valid_locations: list[str] | None = None) -> str:
         nearby_names = [a.name for a in nearby_agents if a.id != self.id]
         mem_text = "\n".join(f"- [{m['time']}] {m['event']}" for m in self.recent_memories())
         rel_text = "\n".join(
             f"- {name}: confiança={r.get('trust',50)}/100, afeição={r.get('affection',50)}/100"
-            for name, r in self.relationships.items()
+            for name, r in list(self.relationships.items())[:8]
         )
         opinions = "\n".join(f"- {op}" for op in self.beliefs.get("opiniões", [])[-3:])
+        opinions_block = ("Opiniões recentes:\n" + opinions) if opinions else ""
+        all_locs = valid_locations or list(LOCATIONS.keys())
+        loc_options = " ou ".join(all_locs)
+
+        # Use fallback desc if location not in LOCATIONS
+        loc_info = LOCATIONS.get(self.location, {"name": self.location, "desc": "local desconhecido"})
+
+        emotions_text = "\n".join(f"- {k}: {v}/100" for k, v in self.emotions.items())
+        needs_text    = "\n".join(f"- {k}: {v}/100" for k, v in self.needs.items())
 
         return f"""Você é {self.name}, {self.age} anos ({self.gender}).
 Personalidade: {', '.join(self.personality)}
 Sua história: {self.background}
 
 EMOÇÕES ATUAIS (0=nenhuma, 100=intensa):
-{chr(10).join(f'- {k}: {v}/100' for k, v in self.emotions.items())}
+{emotions_text}
 
 NECESSIDADES (0=satisfeita, 100=urgente):
-{chr(10).join(f'- {k}: {v}/100' for k, v in self.needs.items())}
+{needs_text}
 
-LOCALIZAÇÃO ATUAL: {LOCATIONS[self.location]['name']} — {LOCATIONS[self.location]['desc']}
+LOCALIZAÇÃO ATUAL: {loc_info['name']} — {loc_info['desc']}
 PESSOAS POR PERTO: {', '.join(nearby_names) if nearby_names else 'ninguém'}
 
 MEMÓRIAS RECENTES:
@@ -178,7 +188,7 @@ MEMÓRIAS RECENTES:
 
 CRENÇAS E VISÃO DE MUNDO:
 - Religião/Espiritualidade: {self.beliefs['religião']}
-{('Opiniões recentes:\n' + opinions) if opinions else ''}
+{opinions_block}
 
 RELACIONAMENTOS:
 {rel_text or 'Ainda sem relacionamentos estabelecidos.'}
@@ -198,7 +208,7 @@ Responda APENAS com JSON válido (sem texto adicional):
   "pensamento_interno": "pensamento íntimo, pessoal e emocional — 1 a 3 frases — seja complexo e real",
   "acao": "ação concreta que você realiza agora (seja específico)",
   "fala": "o que você diz em voz alta (string vazia '' se estiver em silêncio)",
-  "nova_localizacao": "centro ou templo ou mercado ou campos ou floresta ou rio ou casas",
+  "nova_localizacao": "{loc_options}",
   "dirigido_a": "nome de quem você fala, ou null",
   "mudanca_emocoes": {{
     "felicidade": número inteiro -8 a 8,
@@ -219,10 +229,11 @@ Responda APENAS com JSON válido (sem texto adicional):
         )
         return response.content[0].text.strip()
 
-    async def think(self, nearby_agents: list, world_context: str, world_events: str) -> dict:
+    async def think(self, nearby_agents: list, world_context: str, world_events: str,
+                    valid_locations: list[str] | None = None) -> dict:
         self.is_thinking = True
         try:
-            prompt = self._build_prompt(nearby_agents, world_context, world_events)
+            prompt = self._build_prompt(nearby_agents, world_context, world_events, valid_locations)
             raw = await asyncio.to_thread(self._call_claude_sync, prompt)
 
             # strip markdown fences if present
@@ -238,11 +249,19 @@ Responda APENAS com JSON válido (sem texto adicional):
             self.last_message     = data.get("fala", "")
             self.speaking_to      = data.get("dirigido_a")
 
+            # All known locations (base + any expansion)
+            all_known = valid_locations or list(LOCATIONS.keys())
+            # Build merged location map for coordinate lookup
+            from simulation import EXPANSION_LOCATIONS as _EXP
+            all_loc_data = dict(LOCATIONS)
+            for locs in _EXP.values():
+                all_loc_data.update(locs)
+
             new_loc = data.get("nova_localizacao", self.location)
-            if new_loc in LOCATIONS:
+            if new_loc in all_known and new_loc in all_loc_data:
                 self.location  = new_loc
-                self.target_x  = LOCATIONS[new_loc]["x"] + random.uniform(-0.05, 0.05)
-                self.target_y  = LOCATIONS[new_loc]["y"] + random.uniform(-0.05, 0.05)
+                self.target_x  = all_loc_data[new_loc]["x"] + random.uniform(-0.05, 0.05)
+                self.target_y  = all_loc_data[new_loc]["y"] + random.uniform(-0.05, 0.05)
                 self.target_x  = max(0.04, min(0.96, self.target_x))
                 self.target_y  = max(0.04, min(0.96, self.target_y))
 
@@ -292,6 +311,8 @@ Responda APENAS com JSON válido (sem texto adicional):
             "gender":           self.gender,
             "color":            self.color,
             "emoji":            self.emoji,
+            "background":       self.background,
+            "personality":      self.personality,
             "emotions":         self.emotions,
             "needs":            self.needs,
             "location":         self.location,
@@ -309,3 +330,79 @@ Responda APENAS com JSON válido (sem texto adicional):
             "relationships":    self.relationships,
             "is_thinking":      self.is_thinking,
         }
+
+
+# ── newcomer pool for village growth ─────────────────────────────────────────
+
+NEWCOMER_POOL = [
+    {
+        "name": "Finn",   "age": 19, "gender": "homem",
+        "personality": ["aventureiro", "ingênuo", "otimista", "impulsivo"],
+        "background": "Jovem que chegou de longe buscando um novo começo após perder sua família numa tragédia. Ainda aprende os costumes locais e é visto com desconfiança por alguns.",
+        "color": "#00838F", "emoji": "🏹", "start_location": "centro",
+    },
+    {
+        "name": "Sena",   "age": 31, "gender": "mulher",
+        "personality": ["pragmática", "discreta", "habilidosa", "desconfiada"],
+        "background": "Ferreiro que chegou à vila em busca de trabalho. Competente mas fechada; esconde um passado doloroso. Fala pouco mas observa tudo.",
+        "color": "#BF360C", "emoji": "🔨", "start_location": "mercado",
+    },
+    {
+        "name": "Pax",    "age": 44, "gender": "homem",
+        "personality": ["filósofo", "excêntrico", "pacífico", "tagarela"],
+        "background": "Viajante que decidiu se estabelecer após décadas andando pelo mundo. Tem histórias e sabedoria, mas também opiniões polêmicas que incomodam os mais conservadores.",
+        "color": "#558B2F", "emoji": "📜", "start_location": "templo",
+    },
+    {
+        "name": "Vera",   "age": 16, "gender": "menina",
+        "personality": ["séria", "ambiciosa", "inteligente", "solitária"],
+        "background": "Órfã que cresceu sozinha nas bordas da vila. Aprendeu a ler com pedaços de manuscritos encontrados no lixo. Quer entender o mundo mas ninguém a leva a sério.",
+        "color": "#AD1457", "emoji": "🕯️", "start_location": "casas",
+    },
+    {
+        "name": "Orin",   "age": 52, "gender": "homem",
+        "personality": ["mercenário", "frio", "calculista", "leal por interesse"],
+        "background": "Ex-soldado que trocou a espada pela enxada. Carrega cicatrizes de guerras que prefere não mencionar. Ajuda quem paga. Desconfiado por natureza.",
+        "color": "#4E342E", "emoji": "⚔️", "start_location": "casas",
+    },
+    {
+        "name": "Lena",   "age": 26, "gender": "mulher",
+        "personality": ["alegre", "generosa", "fofoqueira", "imprudente"],
+        "background": "Doceira que veio de outra aldeia depois de um casamento fracassado. Usa comida e risos para conquistar a todos. Às vezes fala mais do que deveria.",
+        "color": "#F57F17", "emoji": "🍞", "start_location": "mercado",
+    },
+    {
+        "name": "Tomas",  "age": 38, "gender": "homem",
+        "personality": ["religioso", "fanático", "gentil com os seus", "intolerante"],
+        "background": "Carpinteiro devoto que acredita que Deus o guia em cada golpe de martelo. Dedica metade dos lucros ao templo. Não tolera quem questiona a fé.",
+        "color": "#6D4C41", "emoji": "🪵", "start_location": "templo",
+    },
+    {
+        "name": "Nira",   "age": 8, "gender": "menina",
+        "personality": ["tímida", "observadora", "criativa", "sensível"],
+        "background": "Filha de um comerciante recém-chegado. Ainda não fez amigos na vila. Passa horas desenhando nas margens do rio. Tem medo de falar com estranhos.",
+        "color": "#9C27B0", "emoji": "🎨", "start_location": "rio",
+    },
+    {
+        "name": "Drac",   "age": 60, "gender": "homem",
+        "personality": ["cínico", "experiente", "irônico", "solitário"],
+        "background": "Antigo conselheiro que perdeu o cargo por dizer verdades incômodas. Vive à margem da vila, mas sua sabedoria é procurada às escondidas por quem não quer que saibam.",
+        "color": "#546E7A", "emoji": "🦅", "start_location": "floresta",
+    },
+    {
+        "name": "Zara",   "age": 23, "gender": "mulher",
+        "personality": ["corajosa", "impulsiva", "leal", "protetora"],
+        "background": "Caçadora que protege a vila das feras da floresta. Age antes de pensar. Tem um senso de justiça afiado e não tem medo de confrontar quem errar.",
+        "color": "#2E7D32", "emoji": "🏹", "start_location": "floresta",
+    },
+]
+
+
+def create_newcomer(day: int, existing_names: set) -> Agent | None:
+    available = [d for d in NEWCOMER_POOL if d["name"] not in existing_names]
+    if not available:
+        return None
+    data = random.choice(available)
+    agent = Agent(data)
+    agent.add_memory(f"[Dia {day}] Cheguei a esta vila buscando um novo começo.")
+    return agent

@@ -155,6 +155,8 @@ main{display:flex;flex:1;overflow:hidden}
     <div><span id="conn-dot"></span><span id="conn-status">Conectando…</span></div>
     <div>Dia <span id="hud-day">1</span></div>
     <div><span id="hud-time">manhã</span></div>
+    <div>🏘️ <span id="hud-stage">Aldeia</span></div>
+    <div>👥 <span id="hud-pop">0</span></div>
     <div>Tick <span id="hud-tick">0</span></div>
   </div>
 </header>
@@ -218,24 +220,30 @@ main{display:flex;flex:1;overflow:hidden}
 const CANVAS_W = 1000, CANVAS_H = 620;
 
 const LOC_CFG = {
-  centro:   { icon:'🏛️', bg:'rgba(80,60,30,0.75)',   glow:'#8B7355', sz:[110,65] },
-  templo:   { icon:'⛩️', bg:'rgba(60,30,100,0.75)',  glow:'#7B1FA2', sz:[110,65] },
-  mercado:  { icon:'🏪', bg:'rgba(120,70,20,0.75)',  glow:'#C68642', sz:[110,65] },
-  campos:   { icon:'🌾', bg:'rgba(20,80,20,0.75)',   glow:'#4CAF50', sz:[110,65] },
-  floresta: { icon:'🌲', bg:'rgba(10,50,10,0.75)',   glow:'#1B5E20', sz:[110,65] },
-  rio:      { icon:'💧', bg:'rgba(10,40,100,0.75)',  glow:'#1565C0', sz:[110,65] },
-  casas:    { icon:'🏘️', bg:'rgba(70,40,15,0.75)',   glow:'#795548', sz:[110,65] },
+  centro:     { icon:'🏛️', bg:'rgba(80,60,30,0.75)',   glow:'#8B7355', sz:[110,65] },
+  templo:     { icon:'⛩️', bg:'rgba(60,30,100,0.75)',  glow:'#7B1FA2', sz:[110,65] },
+  mercado:    { icon:'🏪', bg:'rgba(120,70,20,0.75)',  glow:'#C68642', sz:[110,65] },
+  campos:     { icon:'🌾', bg:'rgba(20,80,20,0.75)',   glow:'#4CAF50', sz:[110,65] },
+  floresta:   { icon:'🌲', bg:'rgba(10,50,10,0.75)',   glow:'#1B5E20', sz:[110,65] },
+  rio:        { icon:'💧', bg:'rgba(10,40,100,0.75)',  glow:'#1565C0', sz:[110,65] },
+  casas:      { icon:'🏘️', bg:'rgba(70,40,15,0.75)',   glow:'#795548', sz:[110,65] },
+  forja:      { icon:'🔥', bg:'rgba(120,40,10,0.75)',  glow:'#BF360C', sz:[100,60] },
+  taverna:    { icon:'🍺', bg:'rgba(100,60,10,0.75)',  glow:'#F57F17', sz:[100,60] },
+  muralha:    { icon:'🧱', bg:'rgba(60,55,50,0.75)',   glow:'#78909C', sz:[110,60] },
+  biblioteca: { icon:'📚', bg:'rgba(20,40,80,0.75)',   glow:'#1565C0', sz:[100,60] },
 };
+const LOC_DEFAULT = { icon:'🏚️', bg:'rgba(60,50,40,0.75)', glow:'#8D6E63', sz:[100,60] };
 
 const EM_COLOR = {
   felicidade:'#81c784', medo:'#ff8f00', raiva:'#e57373',
   confiança:'#4fc3f7',  curiosidade:'#ce93d8', tristeza:'#90a4ae',
 };
 
-const PATHS = [
+const BASE_PATHS = [
   ['centro','templo'],['centro','mercado'],['centro','rio'],
   ['centro','floresta'],['centro','casas'],['centro','campos'],
   ['casas','campos'],['templo','mercado'],['floresta','rio'],
+  ['centro','forja'],['centro','taverna'],['centro','muralha'],['centro','biblioteca'],
 ];
 
 let state = null;
@@ -324,14 +332,16 @@ function drawBackground(W, H) {
 function drawPaths(W, H) {
   if (!state || !state.locations) return;
   const locs = state.locations;
+  // Only draw paths between locations that currently exist
+  const activePaths = BASE_PATHS.filter(([a, b]) => locs[a] && locs[b]);
+
   ctx.strokeStyle = 'rgba(100,75,40,0.45)';
   ctx.lineWidth = 10;
   ctx.lineCap = 'round';
   ctx.setLineDash([]);
 
-  for (const [a, b] of PATHS) {
+  for (const [a, b] of activePaths) {
     const la = locs[a], lb = locs[b];
-    if (!la || !lb) continue;
     ctx.beginPath();
     ctx.moveTo(la.x * W, la.y * H);
     ctx.lineTo(lb.x * W, lb.y * H);
@@ -341,9 +351,8 @@ function drawPaths(W, H) {
   // inner path highlight
   ctx.strokeStyle = 'rgba(140,110,60,0.25)';
   ctx.lineWidth = 4;
-  for (const [a, b] of PATHS) {
+  for (const [a, b] of activePaths) {
     const la = locs[a], lb = locs[b];
-    if (!la || !lb) continue;
     ctx.beginPath();
     ctx.moveTo(la.x * W, la.y * H);
     ctx.lineTo(lb.x * W, lb.y * H);
@@ -354,8 +363,7 @@ function drawPaths(W, H) {
 function drawLocations(W, H) {
   if (!state || !state.locations) return;
   for (const [key, loc] of Object.entries(state.locations)) {
-    const cfg = LOC_CFG[key];
-    if (!cfg) continue;
+    const cfg = LOC_CFG[key] || LOC_DEFAULT;
     const cx = loc.x * W, cy = loc.y * H;
     const [sw, sh] = cfg.sz;
 
@@ -610,9 +618,11 @@ function onCanvasClick(e) {
 
 function updateUI(s) {
   // HUD
-  document.getElementById('hud-day').textContent  = s.day;
-  document.getElementById('hud-time').textContent = s.time_of_day;
-  document.getElementById('hud-tick').textContent = s.tick;
+  document.getElementById('hud-day').textContent   = s.day;
+  document.getElementById('hud-time').textContent  = s.time_of_day;
+  document.getElementById('hud-tick').textContent  = s.tick;
+  document.getElementById('hud-stage').textContent = s.village_stage || '—';
+  document.getElementById('hud-pop').textContent   = s.population || s.agents.length;
 
   // Agent cards
   const list = document.getElementById('agents-list');
