@@ -2,10 +2,10 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
-import '../../core/constants/app_constants.dart';
-import '../../data/models/activity_model.dart';
-import '../../data/services/api_service.dart';
+import '../../data/services/local_game_service.dart';
 import '../../data/services/location_service.dart';
+
+export '../../data/services/local_game_service.dart' show LocalTile, LocalCaptureResult, LocalActivitySummary;
 
 final locationServiceProvider = Provider<LocationService>((ref) {
   final svc = LocationService();
@@ -16,169 +16,148 @@ final locationServiceProvider = Provider<LocationService>((ref) {
 final activityProvider =
     StateNotifierProvider<ActivityNotifier, ActivityState>((ref) {
   return ActivityNotifier(
-    ref.read(apiServiceProvider),
+    ref.read(localGameServiceProvider),
     ref.read(locationServiceProvider),
   );
 });
 
-final capturableTilesProvider = StreamProvider.autoDispose<List<CapturableTile>>((ref) {
-  final state = ref.watch(activityProvider);
-  if (!state.isActive || state.activity == null) {
-    return const Stream.empty();
-  }
-  final activityId = state.activity!.id;
-  final api = ref.read(apiServiceProvider);
-
-  return Stream.periodic(
-    const Duration(seconds: AppConstants.capturableTilesPollIntervalSeconds),
-  ).asyncMap((_) => api.getCapturableTiles(activityId));
-});
-
-// ─────────────────────────────────────────────────────────────────────────────
+// ── State ─────────────────────────────────────────────────────────────────────
 
 class ActivityState {
-  final ActivityModel? activity;
   final bool isActive;
   final Position? lastPosition;
+  final List<LocalTile> nearbyTiles;
   final int elapsedSeconds;
+  final int activityScore;
+  final int capturedCount;
   final String? error;
+  final LocalActivitySummary? lastSummary;
 
   const ActivityState({
-    this.activity,
     this.isActive = false,
     this.lastPosition,
+    this.nearbyTiles = const [],
     this.elapsedSeconds = 0,
+    this.activityScore = 0,
+    this.capturedCount = 0,
     this.error,
+    this.lastSummary,
   });
 
   ActivityState copyWith({
-    ActivityModel? activity,
     bool? isActive,
     Position? lastPosition,
+    List<LocalTile>? nearbyTiles,
     int? elapsedSeconds,
+    int? activityScore,
+    int? capturedCount,
     String? error,
+    LocalActivitySummary? lastSummary,
   }) =>
       ActivityState(
-        activity: activity ?? this.activity,
         isActive: isActive ?? this.isActive,
         lastPosition: lastPosition ?? this.lastPosition,
+        nearbyTiles: nearbyTiles ?? this.nearbyTiles,
         elapsedSeconds: elapsedSeconds ?? this.elapsedSeconds,
+        activityScore: activityScore ?? this.activityScore,
+        capturedCount: capturedCount ?? this.capturedCount,
         error: error,
+        lastSummary: lastSummary ?? this.lastSummary,
       );
 }
 
+// ── Notifier ──────────────────────────────────────────────────────────────────
+
 class ActivityNotifier extends StateNotifier<ActivityState> {
-  final ApiService _api;
+  final LocalGameService _game;
   final LocationService _location;
 
-  Timer? _batchTimer;
   Timer? _elapsedTimer;
-  final List<LocationPointInput> _pendingPoints = [];
+  Timer? _tilesRefreshTimer;
   StreamSubscription<Position>? _locationSub;
 
-  ActivityNotifier(this._api, this._location) : super(const ActivityState());
+  ActivityNotifier(this._game, this._location) : super(const ActivityState()) {
+    _startPassiveLocation();
+  }
+
+  /// Always track location passively so the map shows user position.
+  Future<void> _startPassiveLocation() async {
+    final ok = await _location.requestPermission();
+    if (!ok) return;
+    final pos = await _location.getCurrentPosition();
+    if (pos != null && mounted) {
+      state = state.copyWith(lastPosition: pos);
+    }
+    _location.startTracking();
+    _locationSub = _location.positionStream.listen((pos) {
+      if (!mounted) return;
+      _game.updateLocation(pos.latitude, pos.longitude);
+      state = state.copyWith(
+        lastPosition: pos,
+        nearbyTiles: _game.getNearbyTiles(pos.latitude, pos.longitude),
+        activityScore: _game.activityScore,
+        capturedCount: _game.capturedThisActivity,
+      );
+    });
+  }
 
   Future<void> start() async {
     final hasPermission = await _location.requestPermission();
     if (!hasPermission) {
-      state = state.copyWith(error: 'Location permission required');
+      state = state.copyWith(error: 'Permissão de localização necessária');
       return;
     }
+    _game.startActivity();
+    state = state.copyWith(
+        isActive: true, elapsedSeconds: 0, activityScore: 0, capturedCount: 0, error: null);
 
-    final pos = await _location.getCurrentPosition();
-    if (pos == null) {
-      state = state.copyWith(error: 'Could not get location');
-      return;
-    }
-
-    try {
-      final activity = await _api.startActivity(lat: pos.latitude, lng: pos.longitude);
-      state = ActivityState(activity: activity, isActive: true, lastPosition: pos);
-      _startTracking(activity.id);
-    } catch (e) {
-      state = state.copyWith(error: e.toString());
-    }
-  }
-
-  void _startTracking(String activityId) {
-    _location.startTracking();
-
-    _locationSub = _location.positionStream.listen((pos) {
-      state = state.copyWith(lastPosition: pos);
-      _pendingPoints.add(LocationPointInput(
-        lat: pos.latitude,
-        lng: pos.longitude,
-        altitudeM: pos.altitude,
-        accuracyM: pos.accuracy,
-        speedMs: pos.speed,
-        headingDeg: pos.heading,
-        recordedAt: DateTime.now().toUtc(),
-      ));
-
-      if (_pendingPoints.length >= AppConstants.locationBatchMaxSize) {
-        _flushPoints(activityId);
-      }
-    });
-
-    // Periodic flush
-    _batchTimer = Timer.periodic(
-      const Duration(seconds: AppConstants.locationBatchIntervalSeconds),
-      (_) => _flushPoints(activityId),
-    );
-
-    // Elapsed timer
     _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
       state = state.copyWith(elapsedSeconds: state.elapsedSeconds + 1);
     });
+
+    // Refresh tiles every 5s even without GPS movement
+    _tilesRefreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      final pos = state.lastPosition;
+      if (pos == null || !mounted) return;
+      state = state.copyWith(
+        nearbyTiles: _game.getNearbyTiles(pos.latitude, pos.longitude),
+        activityScore: _game.activityScore,
+        capturedCount: _game.capturedThisActivity,
+      );
+    });
   }
 
-  Future<void> _flushPoints(String activityId) async {
-    if (_pendingPoints.isEmpty) return;
-    final batch = List<LocationPointInput>.from(_pendingPoints);
-    _pendingPoints.clear();
-    try {
-      await _api.sendLocationBatch(activityId: activityId, points: batch);
-    } catch (_) {
-      // Put points back (best-effort)
-      _pendingPoints.insertAll(0, batch);
+  LocalCaptureResult capture(String h3Index) {
+    final result = _game.captureTile(h3Index);
+    if (result.success) {
+      final pos = state.lastPosition;
+      state = state.copyWith(
+        activityScore: _game.activityScore,
+        capturedCount: _game.capturedThisActivity,
+        nearbyTiles: pos != null
+            ? _game.getNearbyTiles(pos.latitude, pos.longitude)
+            : state.nearbyTiles,
+      );
     }
+    return result;
   }
 
-  Future<CaptureResponse?> capture(String h3Index) async {
-    final activity = state.activity;
-    if (activity == null) return null;
-    try {
-      return await _api.captureTile(activityId: activity.id, h3Index: h3Index);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<Map<String, dynamic>?> stop() async {
-    final activity = state.activity;
-    if (activity == null) return null;
-
-    _batchTimer?.cancel();
+  Future<LocalActivitySummary> stop() async {
     _elapsedTimer?.cancel();
-    _locationSub?.cancel();
-    _location.stopTracking();
-
-    await _flushPoints(activity.id);
-
-    try {
-      final result = await _api.stopActivity(activity.id);
-      state = const ActivityState();
-      return result;
-    } catch (e) {
-      state = state.copyWith(error: e.toString());
-      return null;
-    }
+    _tilesRefreshTimer?.cancel();
+    final summary = await _game.stopActivity();
+    state = ActivityState(
+      lastPosition: state.lastPosition,
+      lastSummary: summary,
+    );
+    return summary;
   }
 
   @override
   void dispose() {
-    _batchTimer?.cancel();
     _elapsedTimer?.cancel();
+    _tilesRefreshTimer?.cancel();
     _locationSub?.cancel();
     super.dispose();
   }

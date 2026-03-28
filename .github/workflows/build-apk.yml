@@ -22,39 +22,43 @@ jobs:
           distribution: 'zulu'
           java-version: '17'
 
-      - name: Setup Flutter
+      - name: Setup Flutter 3.22.3
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.22.3'
           channel: 'stable'
           cache: true
 
-      - name: Generate Android project structure
+      - name: Generate Android project (flutter create)
         working-directory: mobile
         run: |
           cp -r lib /tmp/cycler_lib
           cp pubspec.yaml /tmp/cycler_pubspec.yaml
-          flutter create . --org com.cycler --project-name cycler --platforms android --overwrite
+          flutter create . \
+            --org com.cycler \
+            --project-name cycler \
+            --platforms android \
+            --overwrite
           rm -rf lib
           mv /tmp/cycler_lib lib
           cp /tmp/cycler_pubspec.yaml pubspec.yaml
 
-      - name: Patch minSdk to 24 (required by maplibre_gl)
-        working-directory: mobile
+      - name: Set minSdk 24 (required by geolocator + h3_dart)
+        working-directory: mobile/android/app
         run: |
-          for pattern in \
-            "minSdk = flutter.minSdkVersion" \
-            "minSdkVersion flutter.minSdkVersion" \
-            "minSdkVersion 21" \
-            "minSdkVersion 16"; do
-            sed -i "s/${pattern}/minSdkVersion 24/" android/app/build.gradle 2>/dev/null || true
-          done
+          # Flutter 3.22 uses build.gradle with 'flutter.minSdkVersion'
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/' build.gradle || true
+          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' build.gradle || true
+          sed -i 's/minSdkVersion 21/minSdkVersion 24/' build.gradle || true
+          cat build.gradle | grep -i minsdk || true
 
       - name: Add Android permissions
-        working-directory: mobile
+        working-directory: mobile/android/app/src/main
         run: |
-          PERMS='    <uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>'
-          sed -i "s|<application|${PERMS}\n    <application|" android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\
+    <application|' AndroidManifest.xml
 
       - name: flutter pub get
         working-directory: mobile
@@ -62,37 +66,37 @@ jobs:
 
       - name: Build debug APK
         working-directory: mobile
-        run: flutter build apk --debug
+        run: flutter build apk --debug --no-tree-shake-icons
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cycler-debug-apk
+          name: cycler-debug
           path: mobile/build/app/outputs/flutter-apk/app-debug.apk
           retention-days: 90
 
-      - name: Publish GitHub Release
+      - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
-          name: "Cycler APK — Latest Build"
+          name: "CYCLER — Baixar APK"
           make_latest: true
           body: |
-            ## Cycler — Android APK (Debug)
+            ## CYCLER — Android APK
 
-            ### Como instalar no Android
-            1. Baixe o arquivo `app-debug.apk` abaixo
-            2. No Android: **Configurações → Segurança → Instalar apps desconhecidos → ativar**
+            Toque em **app-debug.apk** abaixo para baixar.
+
+            ### Instalar
+            1. Baixe o APK
+            2. Android: Configurações → Segurança → *Fontes desconhecidas* → ativar
             3. Abra o arquivo e instale
 
-            ### Como conectar ao backend
-            - Rode `docker compose up -d` na pasta `backend/` do projeto no seu PC
-            - No app, na tela de login, preencha a **URL do servidor** com o IP do seu PC na rede local
-              - Exemplo: `http://192.168.1.100:8000`
-              - Para descobrir seu IP: PowerShell → `ipconfig` → IPv4 do adaptador Wi-Fi
-
-            ### Requisitos
-            - Android 7.0+ (API 24+)
+            ### Como usar
+            - Abre o app → vê o mapa com tiles H3
+            - Toque **GO** para iniciar
+            - Caminhe e fique 30s em um tile → ele fica verde
+            - Toque no tile verde → capturado! +100 pts
+            - **Funciona 100% offline — sem conta, sem servidor**
           files: mobile/build/app/outputs/flutter-apk/app-debug.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
