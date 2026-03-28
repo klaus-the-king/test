@@ -1,26 +1,25 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/constants/app_constants.dart';
 import '../models/activity_model.dart';
 import '../models/user_model.dart';
 
 const _storage = FlutterSecureStorage();
 const _tokenKey = 'auth_token';
-
-// ── Singleton provider ────────────────────────────────────────────────────────
+const _serverUrlKey = 'server_url';
+const _defaultServerUrl = 'http://localhost:8000';
 
 final apiServiceProvider = Provider<ApiService>((ref) => ApiService());
 
-// ── Service ───────────────────────────────────────────────────────────────────
-
 class ApiService {
   late final Dio _dio;
+  String _baseUrl = _defaultServerUrl;
 
   ApiService() {
     _dio = Dio(BaseOptions(
-      baseUrl: AppConstants.apiBaseUrl,
+      baseUrl: _baseUrl,
       connectTimeout: const Duration(seconds: 10),
       receiveTimeout: const Duration(seconds: 15),
       headers: {'Content-Type': 'application/json'},
@@ -32,13 +31,37 @@ class ApiService {
         if (token != null) {
           options.headers['Authorization'] = 'Bearer $token';
         }
+        // Ensure latest base URL is used
+        options.baseUrl = _baseUrl;
         return handler.next(options);
       },
-      onError: (error, handler) {
-        // TODO: refresh token logic goes here
-        return handler.next(error);
-      },
     ));
+  }
+
+  // ── Server URL config ─────────────────────────────────────────────────────
+
+  Future<void> loadServerUrl() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_serverUrlKey);
+    if (saved != null && saved.isNotEmpty) {
+      _baseUrl = saved;
+      _dio.options.baseUrl = saved;
+    }
+  }
+
+  Future<void> setServerUrl(String url) async {
+    final cleaned = url.trim().replaceAll(RegExp(r'/$'), '');
+    _baseUrl = cleaned;
+    _dio.options.baseUrl = cleaned;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_serverUrlKey, cleaned);
+  }
+
+  String get serverUrl => _baseUrl;
+
+  Future<String> getSavedServerUrl() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_serverUrlKey) ?? _defaultServerUrl;
   }
 
   // ── Auth ──────────────────────────────────────────────────────────────────
@@ -109,25 +132,16 @@ class ApiService {
     required List<LocationPointInput> points,
   }) async {
     await _dio.post('/activity/$activityId/location', data: {
-      'points': points.map((p) => {
-        'lat': p.lat,
-        'lng': p.lng,
-        if (p.altitudeM != null) 'altitude_m': p.altitudeM,
-        if (p.accuracyM != null) 'accuracy_m': p.accuracyM,
-        if (p.speedMs != null) 'speed_ms': p.speedMs,
-        if (p.headingDeg != null) 'heading_deg': p.headingDeg,
-        'recorded_at': p.recordedAt.toUtc().toIso8601String(),
-      }).toList(),
+      'points': points.map((p) => p.toJson()).toList(),
     });
   }
 
   Future<List<CapturableTile>> getCapturableTiles(String activityId) async {
     final res = await _dio.get('/activity/$activityId/capturable');
     final data = res.data as Map<String, dynamic>;
-    final tiles = (data['tiles'] as List)
+    return (data['tiles'] as List)
         .map((t) => CapturableTile.fromJson(t as Map<String, dynamic>))
         .toList();
-    return tiles;
   }
 
   Future<CaptureResponse> captureTile({
